@@ -27,7 +27,8 @@ import (
 	"github.com/xtls/xray-core/transport/internet/stat"
 	"golang.org/x/crypto/curve25519"
 	"github.com/amnezia-vpn/amneziawg-go/v3/device"
-	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	awgtun "github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	wgtun "golang.zx2c4.com/wireguard/tun"
 )
 
 type Server struct {
@@ -43,7 +44,7 @@ type Server struct {
 	uplinkCounter   stats.Counter
 	downlinkCounter stats.Counter
 
-	tun tun.Device
+	tun awgtun.Device
 	dev *device.Device
 	mu  sync.Mutex
 
@@ -128,8 +129,28 @@ func NewServer(ctx context.Context, conf *DeviceConfig) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.tun = tun
+	s.tun = wrapTunForAWG(tun)
 	return s, nil
+}
+
+type awgTunAdapter struct {
+	wgtun.Device
+	ch chan awgtun.Event
+}
+
+func wrapTunForAWG(t wgtun.Device) awgtun.Device {
+	ch := make(chan awgtun.Event, cap(t.Events()))
+	go func() {
+		for e := range t.Events() {
+			ch <- mapTunEvent(e)
+		}
+		close(ch)
+	}()
+	return &awgTunAdapter{Device: t, ch: ch}
+}
+
+func (a *awgTunAdapter) Events() <-chan awgtun.Event {
+	return a.ch
 }
 
 func (s *Server) AddUser(ctx context.Context, user *protocol.MemoryUser) error {

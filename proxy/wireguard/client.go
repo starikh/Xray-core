@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	awgdevice "github.com/amnezia-vpn/amneziawg-go/v3/device"
+	awgtun "github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	wgtun "golang.zx2c4.com/wireguard/tun"
 
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
@@ -28,7 +31,6 @@ import (
 	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
-	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 )
 
 type Handler struct {
@@ -37,7 +39,7 @@ type Handler struct {
 	canup *atomic.Bool
 	tnet  *Net
 	bind  *bind
-	dev   *device.Device
+	dev   *awgdevice.Device
 	ipc   string
 	mu    sync.Mutex
 }
@@ -108,7 +110,7 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 	if err != nil {
 		errors.LogWarningInner(context.Background(), err, "Failed to check kernel TUN support")
 	}
-	var tun tun.Device
+	var tun wgtun.Device
 	var tnet *Net
 	if !conf.NoKernelTun && kernelTunSupported {
 		errors.LogWarning(context.Background(), "Using kernel TUN")
@@ -123,7 +125,7 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 
 	blockup := newblockup(tun)
 	bind := &bind{}
-	logger := &device.Logger{
+	logger := &awgdevice.Logger{
 		Verbosef: func(format string, args ...any) {
 			log.Record(&log.GeneralMessage{
 				Severity: log.Severity_Debug,
@@ -137,7 +139,7 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 			})
 		},
 	}
-	dev := device.NewDevice(blockup, bind, logger)
+	dev := awgdevice.NewDevice(blockup, bind, logger)
 	bind.ctx = context.Background()
 	bind.resolveFunc = MakeResolveLocal(d, streamSettings)
 	bind.listenFunc = func(ctx context.Context) (net.PacketConn, error) {
@@ -177,8 +179,79 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 	}
 	bind.downFunc = dev.Down
 	bind.reserved = conf.Reserved
+	bind.awgEnabled = hasAmneziaParams(conf.Amnezia)
+
+	return &Handler{
+		p: p,
+
+		canup: blockup.canup,
+		tnet:  tnet,
+		bind:  bind,
+		dev:   dev,
+		ipc:   buildClientIPC(conf),
+	}, nil
+}
+
+func hasAmneziaParams(awg *AmneziaConfig) bool {
+	if awg == nil {
+		return false
+	}
+	return awg.Jc != 0 || awg.Jmin != 0 || awg.Jmax != 0 ||
+		awg.S1 != 0 || awg.S2 != 0 || awg.S3 != 0 || awg.S4 != 0 ||
+		awg.H1 != "" || awg.H2 != "" || awg.H3 != "" || awg.H4 != "" ||
+		awg.I1 != "" || awg.I2 != "" || awg.I3 != "" || awg.I4 != "" || awg.I5 != "" ||
+		awg.HeaderProtectionKey != "" || awg.ContentPaddingAddition != "" ||
+		awg.RekeyAfterTime != "" || awg.RekeyTimeout != "" ||
+		awg.RejectAfterTime != "" || awg.KeepaliveTimeout != "" ||
+		awg.MaxHandshakeAttempts != "" ||
+		awg.RandomTrailers != nil || awg.DisableCookies != nil
+}
+
+func buildClientIPC(conf *DeviceConfig) string {
 	var cfg strings.Builder
 	cfg.WriteString("private_key=" + conf.SecretKey + "\n")
+	if awg := conf.Amnezia; awg != nil {
+		writeUint := func(key string, val uint32) {
+			if val != 0 {
+				cfg.WriteString(key + "=" + strconv.FormatUint(uint64(val), 10) + "\n")
+			}
+		}
+		writeStr := func(key, val string) {
+			if val != "" {
+				cfg.WriteString(key + "=" + val + "\n")
+			}
+		}
+		writeBool := func(key string, val *bool) {
+			if val != nil {
+				cfg.WriteString(key + "=" + strconv.FormatBool(*val) + "\n")
+			}
+		}
+		writeUint("jc", awg.Jc)
+		writeUint("jmin", awg.Jmin)
+		writeUint("jmax", awg.Jmax)
+		writeUint("s1", awg.S1)
+		writeUint("s2", awg.S2)
+		writeUint("s3", awg.S3)
+		writeUint("s4", awg.S4)
+		writeStr("h1", awg.H1)
+		writeStr("h2", awg.H2)
+		writeStr("h3", awg.H3)
+		writeStr("h4", awg.H4)
+		writeStr("i1", awg.I1)
+		writeStr("i2", awg.I2)
+		writeStr("i3", awg.I3)
+		writeStr("i4", awg.I4)
+		writeStr("i5", awg.I5)
+		writeStr("header_protection_key", awg.HeaderProtectionKey)
+		writeStr("content_padding_addition", awg.ContentPaddingAddition)
+		writeStr("rekey_after_time", awg.RekeyAfterTime)
+		writeStr("rekey_timeout", awg.RekeyTimeout)
+		writeStr("reject_after_time", awg.RejectAfterTime)
+		writeStr("keepalive_timeout", awg.KeepaliveTimeout)
+		writeStr("max_handshake_attempts", awg.MaxHandshakeAttempts)
+		writeBool("random_trailers", awg.RandomTrailers)
+		writeBool("disable_cookies", awg.DisableCookies)
+	}
 	for _, peer := range conf.Peers {
 		cfg.WriteString("public_key=" + peer.PublicKey + "\n")
 		if peer.PreSharedKey != "" {
@@ -192,16 +265,7 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 			cfg.WriteString("persistent_keepalive_interval=" + peer.KeepAlive + "\n")
 		}
 	}
-
-	return &Handler{
-		p: p,
-
-		canup: blockup.canup,
-		tnet:  tnet,
-		bind:  bind,
-		dev:   dev,
-		ipc:   cfg.String(),
-	}, nil
+	return cfg.String()
 }
 
 // Process implements proxy.Outbound.Process.
@@ -520,22 +584,36 @@ func (c *cache) Cache(host string, saddr []string, ttl uint32) {
 	}
 }
 
+func mapTunEvent(e wgtun.Event) awgtun.Event {
+	var out awgtun.Event
+	if e&wgtun.EventUp != 0 {
+		out |= awgtun.EventUp
+	}
+	if e&wgtun.EventDown != 0 {
+		out |= awgtun.EventDown
+	}
+	if e&wgtun.EventMTUUpdate != 0 {
+		out |= awgtun.EventMTUUpdate
+	}
+	return out
+}
+
 type blockup struct {
-	tun.Device
-	ch    chan tun.Event
+	wgtun.Device
+	ch    chan awgtun.Event
 	canup *atomic.Bool
 }
 
-func newblockup(t tun.Device) *blockup {
-	ch := make(chan tun.Event, cap(t.Events()))
+func newblockup(t wgtun.Device) *blockup {
+	ch := make(chan awgtun.Event, cap(t.Events()))
 	canup := &atomic.Bool{}
 	go func() {
 		for e := range t.Events() {
-			if e&tun.EventUp != 0 && !canup.Load() {
+			if e&wgtun.EventUp != 0 && !canup.Load() {
 				continue
 			}
 			select {
-			case ch <- e:
+			case ch <- mapTunEvent(e):
 			default:
 			}
 		}
@@ -544,6 +622,6 @@ func newblockup(t tun.Device) *blockup {
 	return &blockup{Device: t, ch: ch, canup: canup}
 }
 
-func (b *blockup) Events() <-chan tun.Event {
+func (b *blockup) Events() <-chan awgtun.Event {
 	return b.ch
 }

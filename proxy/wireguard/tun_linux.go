@@ -17,7 +17,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"github.com/xtls/xray-core/common/errors"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 var tableIndex atomic.Uint32

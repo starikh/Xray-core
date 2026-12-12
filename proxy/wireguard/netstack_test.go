@@ -15,7 +15,7 @@ import (
 
 	"github.com/xtls/xray-core/common/net"
 	"golang.org/x/net/dns/dnsmessage"
-	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 type closeHandler struct{}
