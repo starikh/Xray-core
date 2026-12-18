@@ -7,6 +7,7 @@ option java_package = "com.xray.proxy.wireguard";
 option java_multiple_files = true;
 
 import "common/protocol/user.proto";
+import "proxy/wireguard/config_amnezia.proto";
 
 message PeerConfig {
   string public_key = 1;
@@ -14,34 +15,6 @@ message PeerConfig {
   string endpoint = 3;
   string keep_alive = 4;
   repeated string allowed_ips = 5;
-}
-
-message AmneziaConfig {
-  uint32 jc = 1;
-  uint32 jmin = 2;
-  uint32 jmax = 3;
-  uint32 s1 = 4;
-  uint32 s2 = 5;
-  uint32 s3 = 6;
-  uint32 s4 = 7;
-  string h1 = 8;
-  string h2 = 9;
-  string h3 = 10;
-  string h4 = 11;
-  string i1 = 12;
-  string i2 = 13;
-  string i3 = 14;
-  string i4 = 15;
-  string i5 = 16;
-  string header_protection_key = 17;
-  string content_padding_addition = 18;
-  string rekey_after_time = 19;
-  string rekey_timeout = 20;
-  string reject_after_time = 21;
-  string keepalive_timeout = 22;
-  string max_handshake_attempts = 23;
-  optional bool random_trailers = 24;
-  optional bool disable_cookies = 25;
 }
 
 message DeviceConfig {

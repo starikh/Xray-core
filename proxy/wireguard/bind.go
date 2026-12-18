@@ -10,9 +10,9 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/errors"
-	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 )
 
 type bind struct {
@@ -21,11 +21,12 @@ type bind struct {
 	listenFunc  func(ctx context.Context) (net.PacketConn, error)
 	downFunc    func() error
 	reserved    []byte
-	awgEnabled  bool
 
 	net.PacketConn
 	closeCh chan struct{}
 	mu      sync.Mutex
+
+	awgEnabled bool // see amnezia.go
 }
 
 func (b *bind) SetCtx(ctx context.Context) {

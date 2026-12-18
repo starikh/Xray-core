@@ -206,6 +206,15 @@ func TestWireGuardConfig_AmneziaValidationErrors(t *testing.T) {
 			},
 			wantContain: "outbound",
 		},
+		{
+			name: "reserved together with amnezia",
+			cfg: func() *WireGuardConfig {
+				cfg := base(&WireGuardAmneziaConfig{Jc: 3, Jmin: 10, Jmax: 20})
+				cfg.Reserved = []byte{1, 2, 3}
+				return cfg
+			}(),
+			wantContain: `"reserved" and "amnezia"`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -216,6 +225,30 @@ func TestWireGuardConfig_AmneziaValidationErrors(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.wantContain) {
 				t.Fatalf("error %q does not contain %q", err.Error(), tc.wantContain)
+			}
+		})
+	}
+}
+
+func TestWireGuardConfig_ReservedWithoutActiveAmnezia(t *testing.T) {
+	for name, awg := range map[string]*WireGuardAmneziaConfig{"no amnezia": nil, "empty amnezia": {}} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &WireGuardConfig{
+				IsClient:  true,
+				SecretKey: testKeyBase64(0x11),
+				Address:   []string{"10.66.0.2/32"},
+				Peers: []*WireGuardPeerConfig{
+					{PublicKey: testKeyBase64(0x22), Endpoint: "127.0.0.1:51820"},
+				},
+				Reserved: []byte{1, 2, 3},
+				Amnezia:  awg,
+			}
+			msg, err := cfg.Build()
+			if err != nil {
+				t.Fatalf("Build failed: %v", err)
+			}
+			if got := msg.(*wireguard.DeviceConfig).Reserved; string(got) != "\x01\x02\x03" {
+				t.Fatalf("reserved lost: %v", got)
 			}
 		})
 	}
